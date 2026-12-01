@@ -1,0 +1,46 @@
+x-app: &support
+  build: .
+  environment: &support-env
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+    TOOL_SECRET: ${TOOL_SECRET:?Set TOOL_SECRET in .env}
+    STATE_URL: postgresql+psycopg://support_state:${SUPPORT_STATE_PASSWORD:?Set SUPPORT_STATE_PASSWORD in .env}@postgres/support_state
+    TOOL_URL: http://tools:8001
+    SHOP_NAME: ${SHOP_NAME:-the store}
+    JWT_ISSUER: ${JWT_ISSUER:-customer-support}
+    JWT_AUDIENCE: ${JWT_AUDIENCE:-customer-support-api}
+    REQUESTS_PER_MINUTE: ${REQUESTS_PER_MINUTE:-60}
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: support
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: support
+      SUPPORT_STATE_PASSWORD: ${SUPPORT_STATE_PASSWORD:?Set SUPPORT_STATE_PASSWORD in .env}
+    volumes:
+      - support_pg:/var/lib/postgresql/data
+      - ./deploy/init-state-db.sh:/docker-entrypoint-initdb.d/init-state-db.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "support", "-d", "support"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  tools:
+    <<: *support
+    environment:
+      <<: *support-env
+      COMMERCE_URL: postgresql+psycopg://support:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres/support
+    command: ["uvicorn", "support.tool_api:application", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  agent:
+    <<: *support
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      tools:
+        condition: service_started
+volumes:
+  support_pg:
